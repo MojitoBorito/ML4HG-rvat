@@ -51,7 +51,7 @@ def nlp(p):
 
 def compare_to_genebass(mine, gene_sum_stats, mask, gene_col, outdir, label):
     os.makedirs(outdir, exist_ok=True)
-    ref = gene_sum_stats[gene_sum_stats["mask"] == mask]
+    #ref = gene_sum_stats[gene_sum_stats["mask"] == mask]
     cmp = mine.reset_index().merge(ref, left_on=["trait_idx", "gene"],
                                    right_on=["trait_idx", gene_col])
     print(f"[{label}] matched gene-trait pairs: {len(cmp)} of {len(mine)} FlexRV, {len(ref)} Genebass")

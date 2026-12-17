@@ -51,7 +51,7 @@ def compare_to_genebass(mine, ref, gene_col, outdir, label):
     cmp = mine.merge(ref, left_on=KEYS, right_on=["trait_idx", gene_col])
     n_before = len(cmp)
     cmp = cmp.dropna(subset=["p", "beta", "se", "Pvalue_Burden", "BETA_Burden", "SE_Burden"])
-    print(f"[{label}] matched {n_before} ({len(cmp)} without NaN) of {len(mine)} mine, {len(ref)} Genebass")
+    print(f"[{label}] matched {n_before} ({len(cmp)} without NaN) of {len(mine)} FlexRV, {len(ref)} Genebass")
     if len(cmp) < 3:
         return cmp
     cmp["lp_mine"], cmp["lp_ref"] = nlp(cmp["p"]), nlp(cmp["Pvalue_Burden"])
@@ -65,11 +65,11 @@ def compare_to_genebass(mine, ref, gene_col, outdir, label):
     lim = max(cmp.lp_mine.max(), cmp.lp_ref.max())
     ax[0, 0].scatter(cmp.lp_ref, cmp.lp_mine, s=4, alpha=0.3)
     ax[0, 0].plot([0, lim], [0, lim], "r--", lw=1)
-    ax[0, 0].set(xlabel="Genebass -log10(p)", ylabel="Mine -log10(p)", title="Burden p-values")
+    ax[0, 0].set(xlabel="Genebass -log10(p)", ylabel="FlexRV -log10(p)", title="Burden p-values")
     ax[0, 1].scatter((cmp.lp_mine + cmp.lp_ref) / 2, diff, s=4, alpha=0.3)
     ax[0, 1].axhline(0, color="r", ls="--", lw=1)
-    ax[0, 1].set(xlabel="mean -log10(p)", ylabel="mine - Genebass", title="Difference")
-    for p, name in [(cmp["Pvalue_Burden"], "Genebass"), (cmp["p"], "Mine")]:
+    ax[0, 1].set(xlabel="mean -log10(p)", ylabel="FlexRV - Genebass", title="Difference")
+    for p, name in [(cmp["Pvalue_Burden"], "Genebass"), (cmp["p"], "FlexRV")]:
         o = np.sort(p.values)
         e = -np.log10(np.arange(1, len(o) + 1) / (len(o) + 1))
         ax[1, 0].scatter(e, nlp(o), s=4, label=name)
@@ -79,7 +79,7 @@ def compare_to_genebass(mine, ref, gene_col, outdir, label):
     bl = [cmp.BETA_Burden.min(), cmp.BETA_Burden.max()]
     ax[1, 1].scatter(cmp.BETA_Burden, cmp.beta, s=4, alpha=0.3)
     ax[1, 1].plot(bl, bl, "r--", lw=1)
-    ax[1, 1].set(xlabel="Genebass BETA_Burden", ylabel="Mine beta", title="Effect sizes")
+    ax[1, 1].set(xlabel="Genebass BETA_Burden", ylabel="FlexRV beta", title="Effect sizes")
     fig.suptitle(label); fig.tight_layout()
     fig.savefig(os.path.join(outdir, f"comparison_{label}.png"), dpi=150)
     plt.close(fig)

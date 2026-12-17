@@ -72,7 +72,7 @@ def compare_to_genebass(mine, ref, gene_col, outdir, label):
     for p, name in [(cmp["Pvalue_Burden"], "Genebass"), (cmp["p"], "Mine")]:
         o = np.sort(p.values)
         e = -np.log10(np.arange(1, len(o) + 1) / (len(o) + 1))
-        ax[1, 0].scatter(e, nlp(o)[::-1], s=4, label=name)
+        ax[1, 0].scatter(e, nlp(o), s=4, label=name)
     ax[1, 0].plot([0, ax[1, 0].get_xlim()[1]], [0, ax[1, 0].get_xlim()[1]], "k--", lw=1)
     ax[1, 0].set(xlabel="Expected -log10(p)", ylabel="Observed -log10(p)", title="QQ plot")
     ax[1, 0].legend()

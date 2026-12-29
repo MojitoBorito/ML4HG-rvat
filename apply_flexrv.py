@@ -50,7 +50,8 @@ def compare_to_genebass(mine, ref, gene_col, outdir, label):
     os.makedirs(outdir, exist_ok=True)
     cmp = mine.merge(ref, left_on=KEYS, right_on=["trait_idx", gene_col])
     n_before = len(cmp)
-    cmp = cmp.dropna(subset=["p", "beta", "se", "Pvalue_Burden", "BETA_Burden", "SE_Burden"])
+    cols = ["p", "beta", "se", "Pvalue_Burden", "BETA_Burden", "SE_Burden"]
+    cmp = cmp.replace([np.inf, -np.inf], np.nan).dropna(subset=cols)
     print(f"[{label}] matched {n_before} ({len(cmp)} without NaN) of {len(mine)} FlexRV, {len(ref)} Genebass")
     if len(cmp) < 3:
         return cmp

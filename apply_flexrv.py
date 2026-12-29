@@ -39,6 +39,10 @@ def burden_stats(df, w, N_map, yty_map):
     N = N_map.reindex(tid).to_numpy()
     yty = yty_map.reindex(tid).to_numpy()
     g["beta"] = g.xy / g.xx
+    rss = yty - g.xx * g.beta**2
+    bad = g[rss < 0]
+    print(f"Negative RSS rows: {len(bad)} / {len(g)}")
+    print(rss[rss < 0].describe())
     g["se"] = np.sqrt((yty - g.xx * g.beta**2) / ((N - 1) * g.xx))
     g["p"] = 2 * norm.sf(np.abs(g.beta / g.se))
     return g[["beta", "se", "p", "xx"]]

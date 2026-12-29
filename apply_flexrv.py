@@ -39,10 +39,6 @@ def burden_stats(df, w, N_map, yty_map):
     N = N_map.reindex(tid).to_numpy()
     yty = yty_map.reindex(tid).to_numpy()
     g["beta"] = g.xy / g.xx
-    rss = yty - g.xx * g.beta**2
-    bad = g.assign(rss=rss, N=N, yty=yty, xx_beta2=g.xx * g.beta**2)
-    bad = bad[bad["rss"] < 0].sort_values("rss").head(5)
-    print(bad[["xx", "beta", "xx_beta2", "yty", "N", "rss"]])
     g["se"] = np.sqrt((yty - g.xx * g.beta**2) / ((N - 1) * g.xx))
     g["p"] = 2 * norm.sf(np.abs(g.beta / g.se))
     return g[["beta", "se", "p", "xx"]]
@@ -154,7 +150,11 @@ if __name__ == "__main__":
                    ).groupby(base["trait_idx"]).median()
         del n_row
 
-        base["MAF"] = np.minimum(base["AF"], 1 - base["AF"])
+        flip = base["AF"] > 0.5
+        base["MAF"] = np.where(flip, 1.0 - base["AF"], base["AF"])
+        base["AC"]  = np.where(flip, np.round(2 * base["trait_idx"].map(N_map) - base["AC"]), base["AC"])
+        base["BETA"] = np.where(flip, -base["BETA"], base["BETA"])
+
         base = base[base["MAF"] < 0.001]
 
         for mask, vm in mask_tables.items():

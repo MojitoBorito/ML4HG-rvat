@@ -7,7 +7,30 @@ import os
 import polars as pl
 
 MAC_THRESHOLDS = [1, 3, 5, 10, 25, 50, 100, 200, 500]
-KEYS = ["trait_idx", "gene"]
+CUBIC_TRANSITIONS = [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
+SCORE_BETA_B = [1.5, 2, 3, 5, 10, 20]
+KEYS = ["trait_idx", "gene_id"]
+
+def score_weight_functions():
+    fns = {
+        "s_unweighted": lambda d: np.ones(len(d)),
+        "s_lof_only": lambda d: d["is_lof"].to_numpy(dtype="float64"),
+    }
+    for t in CUBIC_TRANSITIONS:
+        denom = abs(1 - t) ** (1 / 3) + t ** (1 / 3)
+        def cubic_fn(d, t=t, denom=denom):
+            s = np.clip(d["score"].to_numpy(dtype="float64"), 0.0, 1.0)
+            return (np.sign(s - t) * np.abs(s - t) ** (1 / 3) + t ** (1 / 3)) / denom
+        fns[f"s_cubic_t{t}"] = cubic_fn
+
+    for b in SCORE_BETA_B:
+        denom = beta.pdf(0, 1, b)  # equals b
+        def beta_fn(d, b=b, denom=denom):
+            s = np.clip(d["score"].to_numpy(dtype="float64"), 0.0, 1.0)
+            return beta.pdf(1.0 - np.abs(s), 1, b) / denom
+        fns[f"s_beta_b{b}"] = beta_fn
+
+    return fns
 
 def maf_weight_functions(maf_cutoff=0.001):
     fns = {
@@ -15,7 +38,10 @@ def maf_weight_functions(maf_cutoff=0.001):
         "genebass_beta25": lambda d: beta.pdf(d["MAF"], 1, 25),
     }
     for b in (2, 5):
-        fns[f"beta_b{b}"] = lambda d, b=b: beta.pdf(np.clip(d["MAF"] / maf_cutoff, 0, 1), 1, b)
+        denom = beta.pdf(0, 1, b)
+        fns[f"beta_b{b}"] = lambda d, b=b, denom=denom: beta.pdf(
+            np.clip(d["MAF"] / maf_cutoff, 0, 1), 1, b
+        ) / denom
     for t in MAC_THRESHOLDS:
         fns[f"mac_le_{t}"] = lambda d, t=t: (d["AC"] <= t).astype(float)
     return fns
@@ -86,6 +112,52 @@ def compare_to_genebass(mine, ref, gene_col, outdir, label):
     plt.close(fig)
     return cmp
 
+def compare_cct_to_genebass(cct_df, ref, gene_col, outdir, label):
+    os.makedirs(outdir, exist_ok=True)
+    cmp = cct_df.merge(ref, left_on=KEYS, right_on=["trait_idx", gene_col])
+    n_before = len(cmp)
+    cmp = cmp.replace([np.inf, -np.inf], np.nan).dropna(subset=["p_flexrv", "Pvalue_Burden"])
+    print(f"[{label}_CCT] matched {n_before} ({len(cmp)} without NaN) of {len(cct_df)} FlexRV CCT, {len(ref)} Genebass")
+    if len(cmp) < 3:
+        return cmp
+
+    cmp["lp_cct"] = nlp(cmp["p_flexrv"])
+    cmp["lp_ref"] = nlp(cmp["Pvalue_Burden"])
+    r = np.corrcoef(cmp["lp_cct"], cmp["lp_ref"])[0, 1]
+    print(f"   r(-log10 p_CCT vs Genebass) = {r:.4f}")
+
+    fig, ax = plt.subplots(1, 2, figsize=(11, 5))
+
+    # 1. Scatter plot: Genebass -log10(p) vs. FlexRV CCT -log10(p)
+    lim = max(cmp["lp_cct"].max(), cmp["lp_ref"].max())
+    ax[0].scatter(cmp["lp_ref"], cmp["lp_cct"], s=4, alpha=0.3)
+    ax[0].plot([0, lim], [0, lim], "r--", lw=1)
+    ax[0].set(
+        xlabel="Genebass -log10(Pvalue_Burden)",
+        ylabel="FlexRV CCT -log10(p_flexrv)",
+        title=f"Scatter (r = {r:.3f})",
+    )
+
+    # 2. QQ plot: Expected vs. Observed -log10(p) for both
+    for p, name in [(cmp["Pvalue_Burden"], "Genebass Burden"), (cmp["p_flexrv"], "FlexRV CCT")]:
+        o = np.sort(p.values)
+        e = -np.log10(np.arange(1, len(o) + 1) / (len(o) + 1))
+        ax[1].scatter(e, nlp(o), s=4, label=name)
+    xmax = ax[1].get_xlim()[1]
+    ax[1].plot([0, xmax], [0, xmax], "k--", lw=1)
+    ax[1].set(
+        xlabel="Expected -log10(p)",
+        ylabel="Observed -log10(p)",
+        title="QQ plot",
+    )
+    ax[1].legend()
+
+    fig.suptitle(f"{label} — Genebass Burden vs. FlexRV CCT")
+    fig.tight_layout()
+    fig.savefig(os.path.join(outdir, f"comparison_{label}_CCT.png"), dpi=150)
+    plt.close(fig)
+    return cmp
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="FlexRV from summary statistics")
@@ -93,34 +165,67 @@ if __name__ == "__main__":
     parser.add_argument("--traits", required=True)
     parser.add_argument("--variant_sum_stats", required=True)
     parser.add_argument("--variants", required=True)
+    parser.add_argument("--scores", required=True)
     parser.add_argument("--outdir", required=True)
-    parser.add_argument("--gene_col", default="gene_symbol", choices=["gene_symbol", "gene_id"])
+    parser.add_argument("--gene_col", default="gene_id", choices=["gene_symbol", "gene_id"])
     parser.add_argument("--trait_batch", type=int, default=5)
     parser.add_argument("--max_traits", type=int, default=None, help="for testing only")
     args = parser.parse_args()
     os.makedirs(args.outdir, exist_ok=True)
-
+    
     gene_sum_stats = pd.read_parquet(args.gene_sum_stats)
     traits = pd.read_parquet(args.traits)
     variants = pd.read_parquet(args.variants)
+    scores = pd.read_parquet(args.scores)
 
     # chromosome (variant_idx restarts per chromosome) + one row per annotation component
-    variants["chrom"] = (variants["markerID"].str.split(":").str[0]
-                         .astype(str).str.replace(r"^chr", "", regex=True))
+    parts = variants["markerID"].str.extract(r"^(?:chr)?([^:]+):(\d+)_([^/]+)/(.+)$")
+    variants["chrom"] = parts[0].astype(str)
+    variants["pos"] = parts[1].astype("int64")
+    variants["ref"] = parts[2].astype(str)
+    variants["alt"] = parts[3].astype(str)
+    
+    scores["chrom"] = scores["chrom"].astype(str).str.replace(r"^chr", "", regex=True)
+    scores["pos"] = scores["pos"].astype("int64")
+    scores["ref"] = scores["ref"].astype(str)
+    scores["alt"] = scores["alt"].astype(str)
+    scores = (
+        scores.groupby(["chrom", "pos", "ref", "alt", "gene_id"], as_index=False)["perlof_score"]
+        .max()
+    )
+    
     variants["comp"] = variants["annotation"].str.split("|")
-    comp_df = (variants.explode("comp")[["chrom", "variant_idx", "gene", "comp"]]
-                       .drop_duplicates())
+    comp_df = (variants.explode("comp")[["chrom", "pos", "ref", "alt", "variant_idx", "gene", "comp"]]
+                   .drop_duplicates())
     comp_df["comp"] = comp_df["comp"].str.lower()
     comp_df["variant_idx"] = comp_df["variant_idx"].astype("int64")
+    comp_df["is_lof"] = comp_df["comp"].isin(["plof"]).astype("float64")
     del variants
 
+    comp_df = comp_df.merge(
+        scores, on=["chrom", "pos", "ref", "alt"], how="left"
+    )
+    sym_to_id = (
+        comp_df.dropna(subset=["gene_id"])
+        .groupby("gene")["gene_id"]
+        .agg(lambda s: s.mode().iloc[0])
+    )
+    comp_df["gene_id"] = comp_df["gene_id"].fillna(comp_df["gene"].map(sym_to_id))
+    del scores
+    
+    comp_df["score"] = np.where(comp_df["is_lof"] == 1.0, 1.0, comp_df["perlof_score"])
+    
     # one variant table per Genebass mask: union of the mask's components, each variant once
     mask_tables = {}
     for mask in sorted(gene_sum_stats["mask"].dropna().unique()):
         comps = [c.lower() for c in mask.split("|")]
-        vm = (comp_df[comp_df["comp"].isin(comps)]
-              .drop_duplicates(["chrom", "variant_idx"])[["chrom", "variant_idx", "gene"]])
-        vm["gene"] = vm["gene"].astype("category")
+        vm = (
+            comp_df[comp_df["comp"].isin(comps)]
+            .groupby(["chrom", "variant_idx", "gene_id"], as_index=False)
+            .agg(score=("score", "max"), is_lof=("is_lof", "max"))
+        )
+        vm["score"] = vm["score"].fillna(0.0)
+        vm["gene_id"] = vm["gene_id"].astype("category")
         if vm.empty:
             print(f"mask '{mask}': no variants with components {comps}, skipped")
             continue
@@ -133,7 +238,10 @@ if __name__ == "__main__":
         cont_idx = cont_idx[:args.max_traits]
     batches = [cont_idx[i:i + args.trait_batch] for i in range(0, len(cont_idx), args.trait_batch)]
 
-    fns = maf_weight_functions()
+    maf_fns = maf_weight_functions()
+    score_fns = score_weight_functions()
+    all_wfn_names = []
+    
     all_res = []
     for bi, tb in enumerate(batches):
         base = (pl.scan_parquet(args.variant_sum_stats)
@@ -162,10 +270,18 @@ if __name__ == "__main__":
             df = base.merge(vm, on=["chrom", "variant_idx"], how="inner")
             if df.empty:
                 continue
-            for name, f in fns.items():
-                s = burden_stats(df, f(df), N_map, yty_map).reset_index()
-                s["mask"], s["wfn"] = mask, name
-                all_res.append(s)
+            
+            w_maf_dict = {mname: mf(df) for mname, mf in maf_fns.items()}
+            w_score_dict = {sname: sf(df) for sname, sf in score_fns.items()}
+            
+            for sname, ws in w_score_dict.items():
+                for mname, wm in w_maf_dict.items():
+                    wfn = f"{sname}_{mname}"
+                    if wfn not in all_wfn_names:
+                        all_wfn_names.append(wfn)
+                    s = burden_stats(df, ws * wm, N_map, yty_map).reset_index()
+                    s["mask"], s["wfn"] = mask, wfn
+                    all_res.append(s)
             del df
         del base
         print(f"batch {bi + 1}/{len(batches)} done", flush=True)
@@ -174,14 +290,19 @@ if __name__ == "__main__":
     res.to_parquet(os.path.join(args.outdir, "flexrv_burden_long.parquet"))
 
     # FlexRV omnibus p-value per mask x trait x gene
-    P = res.pivot_table(index=["mask", "trait_idx", "gene"], columns="wfn", values="p")
-    P["p_flexrv"] = cct(P[list(fns)])
+    P = res.pivot_table(index=["mask", "trait_idx", "gene_id"], columns="wfn", values="p")
+    P["p_flexrv"] = cct(P[all_wfn_names])
     P.to_parquet(os.path.join(args.outdir, "flexrv_pvals.parquet"))
-
+    
+    P_long = P[["p_flexrv"]].reset_index()    
+    
     # validation against Genebass: same mask, per weight function
     for mask in mask_tables:
         ref = gene_sum_stats[gene_sum_stats["mask"] == mask]
-        for name in fns:
-            mine = res[(res["mask"] == mask) & (res["wfn"] == name)]
+        cct_mine = P_long[P_long["mask"] == mask]
+        compare_cct_to_genebass(cct_mine, ref, args.gene_col, args.outdir, safe)
+        for mname in maf_fns:
+            wfn = f"s_unweighted_{mname}"
+            mine = res[(res["mask"] == mask) & (res["wfn"] == wfn)]
             safe = mask.replace("|", "_")
-            compare_to_genebass(mine, ref, args.gene_col, args.outdir, f"{safe}_{name}")
+            compare_to_genebass(mine, ref, args.gene_col, args.outdir, f"{safe}_{wfn}")

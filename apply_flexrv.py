@@ -240,11 +240,11 @@ if __name__ == "__main__":
 
     maf_fns = maf_weight_functions()
     score_fns = score_weight_functions()
-    all_wfn_names = []
     
+    tmp_dir = os.path.join(args.outdir, "_tmp_wfn")
+    os.makedirs(tmp_dir, exist_ok=True)
+    all_wfn_names = []
     all_cct = []
-    all_val = []  # only keep s_unweighted_* rows needed for Genebass comparison
-    os.makedirs(os.path.join(args.outdir, "batches"), exist_ok=True)
 
     for bi, tb in enumerate(batches):
         base = (pl.scan_parquet(args.variant_sum_stats)
@@ -255,7 +255,6 @@ if __name__ == "__main__":
         base["chrom"] = base["chr"].astype(str).str.replace(r"^chr", "", regex=True)
         base = base.drop(columns="chr")
 
-        # per-trait constants from ALL variants of the trait (this batch only)
         N_map = (base["AC"] / (2 * base["AF"])).groupby(base["trait_idx"]).median()
         n_row = base["trait_idx"].map(N_map)
         yty_map = (base["AC"] * ((n_row - 1) * base["SE"]**2 + base["BETA"]**2)
@@ -268,12 +267,13 @@ if __name__ == "__main__":
         base["BETA"] = np.where(flip, -base["BETA"], base["BETA"])
         base = base[base["MAF"] < 0.001]
 
-        batch_res = []
+        batch_p = []
         for mask, vm in mask_tables.items():
             df = base.merge(vm, on=["chrom", "variant_idx"], how="inner")
             if df.empty:
                 continue
 
+            safe = mask.replace("|", "_")
             w_maf_dict = {mname: mf(df) for mname, mf in maf_fns.items()}
             w_score_dict = {sname: sf(df) for sname, sf in score_fns.items()}
 
@@ -284,43 +284,45 @@ if __name__ == "__main__":
                         all_wfn_names.append(wfn)
                     s = burden_stats(df, ws * wm, N_map, yty_map).reset_index()
                     s["mask"], s["wfn"] = mask, wfn
-                    # Keep only the unweighted rows in memory for Genebass plots
-                    if sname == "s_unweighted":
-                        all_val.append(s)
-                    batch_res.append(s[["mask", "trait_idx", "gene_id", "wfn", "p"]])
+
+                    # Save full stats (including beta, se, p) for this batch & function to disk
+                    s.to_parquet(os.path.join(tmp_dir, f"{safe}__{wfn}__b{bi}.parquet"))
+
+                    # Keep ONLY p in RAM for this batch's CCT
+                    batch_p.append(s[["mask", "trait_idx", "gene_id", "wfn", "p"]])
             del df
         del base
 
-        if batch_res:
-            b_df = pd.concat(batch_res, ignore_index=True)
-            del batch_res
-
-            # Pivot & CCT for THIS batch only (6x smaller RAM!)
+        if batch_p:
+            b_df = pd.concat(batch_p, ignore_index=True)
+            del batch_p
             P_b = b_df.pivot_table(index=["mask", "trait_idx", "gene_id"], columns="wfn", values="p")
             del b_df
             P_b["p_flexrv"] = cct(P_b[all_wfn_names])
             all_cct.append(P_b[["p_flexrv"]].reset_index())
-
-            # Optional: save full batch parquet if you still want all 192 p-values on disk
-            P_b.to_parquet(os.path.join(args.outdir, "batches", f"flexrv_pvals_batch_{bi}.parquet"))
             del P_b
 
         print(f"batch {bi + 1}/{len(batches)} done", flush=True)
 
+    # 1. Final CCT omnibus p-values & plot
     P_long = pd.concat(all_cct, ignore_index=True)
     P_long.to_parquet(os.path.join(args.outdir, "flexrv_pvals_cct.parquet"))
-    val_df = pd.concat(all_val, ignore_index=True)
-    del all_cct, all_val
+    del all_cct
 
-    # validation against Genebass: same mask, per weight function + CCT omnibus
     for mask in mask_tables:
         ref = gene_sum_stats[gene_sum_stats["mask"] == mask]
-        safe = mask.replace("|", "_")  # [FIXED] moved above compare_cct_to_genebass
+        safe = mask.replace("|", "_")
+        compare_cct_to_genebass(P_long[P_long["mask"] == mask], ref, args.gene_col, args.outdir, safe)
 
-        cct_mine = P_long[P_long["mask"] == mask]
-        compare_cct_to_genebass(cct_mine, ref, args.gene_col, args.outdir, safe)
-
-        for mname in maf_fns:
-            wfn = f"s_unweighted_{mname}"
-            mine = val_df[(val_df["mask"] == mask) & (val_df["wfn"] == wfn)]
+        # 2. Plot each of the 192 functions one at a time, then immediately discard it
+        for wfn in all_wfn_names:
+            files = [
+                os.path.join(tmp_dir, f"{safe}__{wfn}__b{bi}.parquet")
+                for bi in range(len(batches))
+            ]
+            files = [f for f in files if os.path.exists(f)]
+            if not files:
+                continue
+            mine = pd.concat([pd.read_parquet(f) for f in files], ignore_index=True)
             compare_to_genebass(mine, ref, args.gene_col, args.outdir, f"{safe}_{wfn}")
+            del mine

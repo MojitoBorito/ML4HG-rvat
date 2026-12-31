@@ -48,9 +48,10 @@ def maf_weight_functions(maf_cutoff=0.001):
 
 def cct(pvals):
     p = pvals.clip(lower=1e-300)
-    tan_term = np.where(p < 1e-15, 1 / (p * np.pi), np.tan((0.5 - p) * np.pi))
+    tan_term = np.where(p < 1e-15, 1.0 / (p * np.pi), np.tan((0.5 - p) * np.pi))
     T = np.nanmean(tan_term, axis=1)
-    return pd.Series(0.5 - np.arctan(T) / np.pi, index=pvals.index)
+    p_cct = np.where(T > 1e15, 1.0 / (T * np.pi), 0.5 - np.arctan(T) / np.pi)
+    return pd.Series(p_cct, index=pvals.index)
 
 def burden_stats(df, w, N_map, yty_map):
     w = np.asarray(w, dtype="float64")
@@ -286,7 +287,7 @@ if __name__ == "__main__":
                     s["mask"], s["wfn"] = mask, wfn
 
                     # Save full stats (including beta, se, p) for this batch & function to disk
-                    s.to_parquet(os.path.join(tmp_dir, f"{safe}__{wfn}__b{bi}.parquet"))
+                    s.to_parquet(os.path.join(tmp_dir, f"{safe}_{wfn}_b{bi}.parquet"))
 
                     # Keep ONLY p in RAM for this batch's CCT
                     batch_p.append(s[["mask", "trait_idx", "gene_id", "wfn", "p"]])
@@ -317,7 +318,7 @@ if __name__ == "__main__":
         # 2. Plot each of the 192 functions one at a time, then immediately discard it
         for wfn in all_wfn_names:
             files = [
-                os.path.join(tmp_dir, f"{safe}__{wfn}__b{bi}.parquet")
+                os.path.join(tmp_dir, f"{safe}_{wfn}_b{bi}.parquet")
                 for bi in range(len(batches))
             ]
             files = [f for f in files if os.path.exists(f)]

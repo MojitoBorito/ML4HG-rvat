@@ -287,7 +287,7 @@ if __name__ == "__main__":
                     s["mask"], s["wfn"] = mask, wfn
 
                     # Save full stats (including beta, se, p) for this batch & function to disk
-                    s.to_parquet(os.path.join(tmp_dir, f"{safe}_{wfn}_b{bi}.parquet"))
+                    #s.to_parquet(os.path.join(tmp_dir, f"{safe}_{wfn}_b{bi}.parquet"))
 
                     # Keep ONLY p in RAM for this batch's CCT
                     batch_p.append(s[["mask", "trait_idx", "gene_id", "wfn", "p"]])

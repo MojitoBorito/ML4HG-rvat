@@ -316,7 +316,7 @@ if __name__ == "__main__":
         compare_cct_to_genebass(P_long[P_long["mask"] == mask], ref, args.gene_col, args.outdir, safe)
 
         # 2. Plot each of the 192 functions one at a time, then immediately discard it
-        for wfn in all_wfn_names:
+        """for wfn in all_wfn_names:
             files = [
                 os.path.join(tmp_dir, f"{safe}_{wfn}_b{bi}.parquet")
                 for bi in range(len(batches))
@@ -326,4 +326,4 @@ if __name__ == "__main__":
                 continue
             mine = pd.concat([pd.read_parquet(f) for f in files], ignore_index=True)
             compare_to_genebass(mine, ref, args.gene_col, args.outdir, f"{safe}_{wfn}")
-            del mine
+            del mine"""
